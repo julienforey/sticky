@@ -3,7 +3,7 @@
 // ---------- Configuration ----------
 const LANGS = {
   zh: { label: "mandarin", tag: "中文", tts: "zh-CN" },
-  hk: { label: "hakka (Singkawang)", tag: "客家", tts: null }, // pas de voix hakka dans iOS
+  hk: { label: "hakka (Singkawang)", tag: "客家", tts: null }, // aucune voix hakka n'existe : enregistrements
   ind: { label: "indonésien", tag: "ID", tts: "id-ID" },
 };
 const CATS = {
@@ -13,15 +13,17 @@ const CATS = {
 const KEY = "sticky.v1";
 const DAY = 86400000;
 const INTERVALS = [0, 1, 2, 4, 8, 16]; // jours avant la prochaine révision, par boîte (1 à 5)
+const HKA = typeof HK_AUDIO === "object" ? HK_AUDIO : {}; // enregistrements hakka publiés (audio/hk/list.js)
 
 // ---------- Sauvegarde (dans le navigateur) ----------
-const DEFAULTS = { boxes: {}, best: 0, cat: "all", qlang: "mix", qdir: "fr2l" };
+const DEFAULTS = { boxes: {}, best: 0, cat: "all", qlang: "mix", qdir: "fr2l", voice: {}, rate: 0.8, recMode: false };
 const store = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || "{}")); }
   catch { return Object.assign({}, DEFAULTS); }
 })();
 function save() { localStorage.setItem(KEY, JSON.stringify(store)); updateStats(); }
 const keyOf = c => c.cat + "|" + c.fr;
+const slug = c => norm(c.cat + "-" + c.fr).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // ---------- Petits outils ----------
 function el(tag, props, ...kids) {
@@ -42,8 +44,9 @@ function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
-const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+function norm(s) { return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); }
 const deck = () => store.cat === "all" ? VOCAB : VOCAB.filter(c => c.cat === store.cat);
+let currentTab = "learn";
 function $view() {
   const v = document.getElementById("view");
   v.replaceChildren();
@@ -54,45 +57,216 @@ function updateStats() {
   const n = Object.values(store.boxes).filter(s => s.b >= 4).length;
   document.getElementById("stats").textContent = `${n}/${VOCAB.length} acquis`;
 }
+function toast(msg) {
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  const t = el("div", { class: "toast", onclick: () => t.remove() }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 6000);
+}
 
-// ---------- Voix (synthèse vocale du téléphone) ----------
+// ---------- Voix du téléphone (mandarin, indonésien) ----------
 const canSpeak = "speechSynthesis" in window;
-function speak(text, lang) {
-  if (!canSpeak || !lang) return;
-  speechSynthesis.cancel();
+const SAMPLES = { "zh-CN": "你好，我在学中文。", "id-ID": "Halo, saya sedang belajar bahasa Indonesia." };
+const VOICE_HELP = {
+  "zh-CN": "Réglages › Accessibilité › Contenu énoncé › Voix › Chinois (Chine continentale) › Tingting",
+  "id-ID": "Réglages › Accessibilité › Contenu énoncé › Voix › Indonésien › Damayanti",
+};
+// Voix connues et fiables, dans l'ordre de préférence
+const PREFERRED = {
+  "zh-CN": [/ting-?ting/i, /li-?mu/i, /yu-?shu/i, /xiaoxiao|huihui|yaoyao|kangkang/i, /mei-?jia/i],
+  "id-ID": [/damayanti/i, /gadis|ardi|andika/i],
+};
+// Voix « fantaisie » d'Apple : à éviter par défaut
+const NOVELTY = /eddy|flo\b|grandma|grandpa|reed|rocko|sandy|shelley|albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph/i;
+let voices = [];
+function loadVoices() {
+  voices = canSpeak ? speechSynthesis.getVoices() : [];
+  if (currentTab === "about") viewAbout();
+}
+const langOf = v => v.lang.replace("_", "-").toLowerCase();
+function voicesFor(tts) {
+  return voices.filter(v => {
+    const l = langOf(v);
+    return tts === "zh-CN"
+      ? /^(zh-cn|zh-tw|cmn|zh-hans|zh-hant-tw|zh$)/.test(l) // mandarin (pas le cantonais zh-HK)
+      : l === "id" || l.startsWith("id-") || l.startsWith("in-");
+  });
+}
+function bestVoice(tts) {
+  const list = voicesFor(tts);
+  if (!list.length) return null;
+  const saved = list.find(v => v.voiceURI === store.voice[tts]);
+  if (saved) return saved;
+  for (const re of PREFERRED[tts] || []) { const v = list.find(v => re.test(v.name)); if (v) return v; }
+  return list.find(v => v.localService && !NOVELTY.test(v.name)) || list.find(v => !NOVELTY.test(v.name)) || list[0];
+}
+function speak(text, tts) {
+  if (!canSpeak || !tts) return;
+  if (!voices.length) voices = speechSynthesis.getVoices();
+  const v = bestVoice(tts);
+  if (!v && voices.length) {
+    // Pas de bonne voix : on ne lit pas avec une voix d'une autre langue (mauvaise prononciation)
+    toast(`Pas de voix ${tts === "zh-CN" ? "chinoise" : "indonésienne"} sur ce téléphone. Installez-la : ${VOICE_HELP[tts]}. Puis fermez et rouvrez l'app.`);
+    return;
+  }
+  player.pause();
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text.replace(/[…/]/g, " "));
-  u.lang = lang;
-  u.rate = 0.8;
-  const want = lang.toLowerCase();
-  const voice = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").toLowerCase().startsWith(want));
-  if (voice) u.voice = voice;
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = tts;
+  u.rate = Number(store.rate) || 0.8;
+  window._utterance = u; // garde une référence (sinon certains navigateurs coupent le son)
   speechSynthesis.speak(u);
 }
-function speakBtn(text, lang) {
-  if (!canSpeak || !lang) return null;
-  return el("button", { class: "say", "aria-label": "Écouter", onclick: e => { e.stopPropagation(); speak(text, lang); } }, "🔊");
+
+// ---------- Hakka : enregistrements (vraie voix) ----------
+const player = new Audio();
+const hkUrls = new Map(); // enregistrements faits sur ce téléphone
+const DB = (() => {
+  let p;
+  return () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open("sticky-audio", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("hk");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+})();
+async function idb(mode, fn) {
+  const db = await DB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction("hk", mode);
+    const req = fn(tx.objectStore("hk"));
+    tx.oncomplete = () => res(req && req.result);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+const hkGet = k => idb("readonly", s => s.get(k));
+const hkPut = (k, rec) => idb("readwrite", s => s.put(rec, k));
+const hkDel = k => idb("readwrite", s => s.delete(k));
+const hkKeys = () => idb("readonly", s => s.getAllKeys());
+function setLocalUrl(k, blob) {
+  if (hkUrls.has(k)) URL.revokeObjectURL(hkUrls.get(k));
+  hkUrls.set(k, URL.createObjectURL(blob));
+}
+const hkUrl = c => hkUrls.get(slug(c)) || (HKA[slug(c)] ? "audio/hk/" + HKA[slug(c)] : null);
+function playHk(c) {
+  const url = hkUrl(c);
+  if (!url) return;
+  if (canSpeak) speechSynthesis.cancel();
+  player.src = url;
+  player.play().catch(() => toast("Lecture impossible. Vérifiez le volume."));
+}
+
+const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+let rec = null;
+async function toggleRec(c) {
+  if (rec) { if (rec.mr.state === "recording") rec.mr.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { toast("Micro refusé. Autorisez le micro : Réglages › Safari › Micro."); return; }
+  const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find(t => MediaRecorder.isTypeSupported(t));
+  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const chunks = [];
+  const k = slug(c);
+  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    if (rec) clearTimeout(rec.timer);
+    rec = null;
+    const blob = new Blob(chunks, { type: (mr.mimeType || type || "audio/mp4").split(";")[0] });
+    if (blob.size) setLocalUrl(k, blob);
+    redrawHk(c);
+    if (blob.size) {
+      try { await hkPut(k, { type: blob.type, data: await blob.arrayBuffer() }); }
+      catch { toast("Enregistrement non sauvegardé (stockage plein ?)."); }
+    }
+  };
+  rec = { k, mr, timer: setTimeout(() => { if (mr.state === "recording") mr.stop(); }, 6000) };
+  mr.start();
+  redrawHk(c);
+}
+function redrawHk(c) {
+  document.querySelectorAll(`.line.hk[data-k="${slug(c)}"]`).forEach(n => n.replaceWith(langLine(c, "hk")));
+}
+function deleteBtn(c) {
+  let armed = false;
+  const b = el("button", {
+    class: "say", "aria-label": "Supprimer l'enregistrement",
+    onclick: async e => {
+      e.stopPropagation();
+      if (!armed) { armed = true; b.textContent = "❓"; setTimeout(() => { armed = false; b.textContent = "🗑"; }, 2500); return; }
+      const k = slug(c);
+      await hkDel(k);
+      URL.revokeObjectURL(hkUrls.get(k));
+      hkUrls.delete(k);
+      redrawHk(c);
+    },
+  }, "🗑");
+  return b;
+}
+async function exportHk() {
+  const files = [];
+  for (const k of hkUrls.keys()) {
+    const r = await hkGet(k);
+    if (!r) continue;
+    const ext = r.type.includes("mp4") ? "m4a" : r.type.includes("webm") ? "webm" : r.type.includes("mpeg") ? "mp3" : "audio";
+    files.push(new File([r.data], `${k}.${ext}`, { type: r.type }));
+  }
+  if (!files.length) { toast("Aucun enregistrement à exporter."); return; }
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, title: "Sticky – enregistrements hakka" }); } catch { /* annulé */ }
+  } else {
+    for (const f of files) {
+      const a = el("a", { href: URL.createObjectURL(f), download: f.name });
+      document.body.append(a); a.click(); a.remove();
+    }
+  }
 }
 
 // ---------- Affichage d'un mot ----------
+function sayBtn(onTap) {
+  return el("button", { class: "say", "aria-label": "Écouter", onclick: e => { e.stopPropagation(); onTap(); } }, "🔊");
+}
+function audioBtn(c, l) {
+  if (l === "hk") return hkUrl(c) ? sayBtn(() => playHk(c)) : null;
+  return canSpeak ? sayBtn(() => speak(l === "zh" ? c.zh : c.ind, LANGS[l].tts)) : null;
+}
+function playWord(c, l) {
+  if (l === "hk") playHk(c);
+  else speak(l === "zh" ? c.zh : c.ind, LANGS[l].tts);
+}
+function hkButtons(c) {
+  const out = [audioBtn(c, "hk")];
+  if (store.recMode && canRecord && currentTab === "learn") {
+    const k = slug(c);
+    const live = rec && rec.k === k;
+    out.push(el("button", {
+      class: "say mic" + (live ? " live" : ""), "aria-label": live ? "Arrêter" : "Enregistrer",
+      onclick: e => { e.stopPropagation(); toggleRec(c); },
+    }, live ? "⏹" : "🎙"));
+    if (hkUrls.has(k) && !live) out.push(deleteBtn(c));
+  }
+  return out;
+}
 function langLine(c, l) {
   if (l === "zh") {
     return el("div", { class: "line zh" },
       el("span", { class: "tag" }, LANGS.zh.tag),
       el("div", { class: "txt" }, el("span", { class: "han" }, c.zh), el("span", { class: "rom" }, c.py)),
-      speakBtn(c.zh, "zh-CN"));
+      audioBtn(c, "zh"));
   }
   if (l === "hk") {
-    return el("div", { class: "line hk" },
+    return el("div", { class: "line hk", "data-k": slug(c) },
       el("span", { class: "tag" }, LANGS.hk.tag),
       el("div", { class: "txt" },
         el("span", { class: "main" }, c.hk),
         el("span", { class: "rom" }, c.hkh),
-        c.ok ? null : el("span", { class: "warn", title: "Forme non vérifiée par un locuteur de Singkawang" }, "à vérifier")));
+        c.ok ? null : el("span", { class: "warn", title: "Forme non vérifiée par un locuteur de Singkawang" }, "à vérifier")),
+      hkButtons(c));
   }
   return el("div", { class: "line ind" },
     el("span", { class: "tag" }, LANGS.ind.tag),
     el("div", { class: "txt" }, el("span", { class: "main" }, c.ind)),
-    speakBtn(c.ind, "id-ID"));
+    audioBtn(c, "ind"));
 }
 const cardView = c => el("article", { class: "card" }, el("h3", {}, c.fr), langLine(c, "zh"), langLine(c, "hk"), langLine(c, "ind"));
 
@@ -121,7 +295,17 @@ function viewLearn() {
     if (!list.children.length) list.append(el("p", { class: "empty" }, "Aucun résultat."));
   };
   q.addEventListener("input", draw);
-  v.append(catChips(viewLearn), q, list);
+  v.append(catChips(viewLearn));
+  if (canRecord) {
+    v.append(el("button", {
+      class: "rectoggle" + (store.recMode ? " on" : ""),
+      onclick: () => { store.recMode = !store.recMode; save(); viewLearn(); },
+    }, store.recMode ? "🎙 Mode enregistrement hakka : ACTIF (toucher pour quitter)" : "🎙 Enregistrer le hakka"));
+    if (store.recMode) {
+      v.append(el("p", { class: "hint" }, "Touchez 🎙, dites le mot hakka, touchez ⏹ (arrêt automatique après 6 s). 🔊 pour réécouter, 🗑 deux fois pour effacer."));
+    }
+  }
+  v.append(q, list);
   draw();
 }
 
@@ -168,7 +352,7 @@ function viewQuiz() {
         el("small", {}, `En ${LANGS[l].label}, que veut dire :`),
         el("strong", {}, word),
         l === "zh" ? el("span", { class: "rom" }, c.py) : null,
-        speakBtn(word, LANGS[l].tts));
+        audioBtn(c, l));
 
   const score = el("p", { class: "score" });
   const drawScore = () => { score.textContent = `Score ${quiz.score}/${quiz.total} · série ${quiz.streak} · record ${store.best}`; };
@@ -194,7 +378,7 @@ function viewQuiz() {
         }
         b.classList.add(ok ? "good" : "bad");
         drawScore();
-        if (LANGS[l].tts) speak(word, LANGS[l].tts);
+        playWord(c, l);
         after.append(cardView(c), el("button", { class: "primary", onclick: viewQuiz }, "Suivant →"));
       },
     }, show(o));
@@ -271,39 +455,96 @@ function viewReview() {
 }
 
 // ---------- Onglet Infos ----------
+function voiceSection(tts, label) {
+  const wrap = el("div", { class: "voice" }, el("h4", {}, label));
+  if (!canSpeak) { wrap.append(el("p", {}, "Ce navigateur ne sait pas lire à voix haute.")); return wrap; }
+  const list = voicesFor(tts);
+  if (!list.length) {
+    wrap.append(el("p", { class: "warnbox" },
+      voices.length ? `❌ Aucune voix ${label.toLowerCase()} sur ce téléphone. ` : "Chargement des voix… ",
+      `Installez-la (gratuit) : ${VOICE_HELP[tts]}. Puis fermez et rouvrez l'app.`));
+    return wrap;
+  }
+  const cur = bestVoice(tts);
+  const s = el("select", { onchange: e => { store.voice[tts] = e.target.value; save(); } });
+  for (const v of list) {
+    s.append(el("option", { value: v.voiceURI, selected: v === cur ? "" : false }, `${v.name} (${v.lang})`));
+  }
+  wrap.append(
+    el("p", { class: "okbox" }, `✅ ${list.length} voix trouvée(s). Si le son est mauvais, choisissez une autre voix.`),
+    el("div", { class: "row" }, s, el("button", { class: "test", onclick: () => speak(SAMPLES[tts], tts) }, "▶ Tester")));
+  return wrap;
+}
+
 function viewAbout() {
   const v = $view();
   let armed = false;
   const reset = el("button", {
-    class: "bad",
+    class: "danger",
     onclick: () => {
       if (!armed) { armed = true; reset.textContent = "Touchez encore pour confirmer"; return; }
       store.boxes = {}; store.best = 0; save(); session = null; resetQuiz();
       reset.textContent = "Progression effacée";
     },
   }, "Effacer ma progression");
+  const rate = el("select", { onchange: e => { store.rate = Number(e.target.value); save(); } });
+  for (const [k, label] of [["0.6", "Vitesse : lente"], ["0.8", "Vitesse : normale"], ["1", "Vitesse : rapide"]]) {
+    rate.append(el("option", { value: k, selected: String(store.rate) === k ? "" : false }, label));
+  }
   const unverified = VOCAB.filter(c => !c.ok).length;
-  v.append(el("article", { class: "card prose" },
-    el("h3", {}, "Comment utiliser Sticky"),
-    el("p", {}, "📖 Apprendre : chaque mot en mandarin, en hakka de Singkawang et en indonésien. Touchez 🔊 pour écouter."),
-    el("p", {}, "❓ Quiz : choisissez la langue et le sens. « Les 3 langues » mélange tout."),
-    el("p", {}, "🔁 Révision : cartes à retourner. « Je savais » fait monter la carte de boîte (révision plus tard). « À revoir » la remet en boîte 1."),
-    el("h3", {}, "Installer sur l'iPhone"),
-    el("p", {}, "Ouvrez la page dans Safari, touchez Partager, puis « Sur l'écran d'accueil ». L'app marche ensuite comme une vraie app, même sans réseau."),
-    el("h3", {}, "Le son"),
-    el("p", {}, "La voix vient de l'iPhone. Pour une meilleure voix : Réglages › Accessibilité › Contenu énoncé › Voix, puis téléchargez une voix chinoise et une voix indonésienne. Il n'existe pas de voix hakka : pas de son pour le hakka."),
-    el("h3", {}, "⚠️ Hakka de Singkawang"),
-    el("p", {}, `${unverified} forme(s) hakka sur ${VOCAB.length} ne sont pas vérifiées. La romanisation est simplifiée, sans tons. Faites-les relire par un locuteur de Singkawang, puis corrigez le fichier vocab.js sur GitHub.`),
-    reset));
+  v.append(
+    el("article", { class: "card prose" },
+      el("h3", {}, "🔊 Le son"),
+      el("p", {}, "Le mandarin et l'indonésien sont lus par les voix de l'iPhone. Il faut la bonne voix pour chaque langue. Sans elle, l'iPhone lit avec la voix française : la prononciation est fausse, ou il n'y a pas de son."),
+      voiceSection("zh-CN", "Chinois"),
+      voiceSection("id-ID", "Indonésien"),
+      rate),
+    el("article", { class: "card prose" },
+      el("h3", {}, "🎙 Le son du hakka"),
+      el("p", {}, "Aucune voix de synthèse n'existe pour le hakka. Une voix d'une autre langue apprendrait une fausse prononciation. Il faut donc enregistrer une vraie voix, par exemple un locuteur de Singkawang."),
+      el("p", {}, "Dans Apprendre, touchez « 🎙 Enregistrer le hakka », puis 🎙 à côté de chaque mot."),
+      el("p", {}, `${hkUrls.size} enregistrement(s) sur ce téléphone · ${Object.keys(HKA).length} dans l'app.`),
+      el("p", {}, "Pour les garder et les entendre sur tous les appareils : exportez-les, puis ajoutez les fichiers au dossier audio/hk sur GitHub."),
+      canRecord ? el("button", { class: "secondary", onclick: exportHk }, "📤 Exporter mes enregistrements") : el("p", { class: "warnbox" }, "Ce navigateur ne peut pas enregistrer.")),
+    el("article", { class: "card prose" },
+      el("h3", {}, "Comment utiliser Sticky"),
+      el("p", {}, "📖 Apprendre : chaque mot en mandarin, en hakka de Singkawang et en indonésien."),
+      el("p", {}, "❓ Quiz : choisissez la langue et le sens. « Les 3 langues » mélange tout."),
+      el("p", {}, "🔁 Révision : cartes à retourner. « Je savais » fait monter la carte de boîte (révision plus tard). « À revoir » la remet en boîte 1."),
+      el("h3", {}, "Installer sur l'iPhone"),
+      el("p", {}, "Dans Safari, touchez Partager, puis « Sur l'écran d'accueil »."),
+      el("h3", {}, "⚠️ Hakka de Singkawang"),
+      el("p", {}, `${unverified} forme(s) hakka sur ${VOCAB.length} ne sont pas vérifiées. La romanisation est simplifiée, sans tons. Faites-les relire par un locuteur de Singkawang, puis corrigez le fichier vocab.js sur GitHub.`),
+      reset));
 }
 
 // ---------- Démarrage ----------
 const VIEWS = { learn: viewLearn, quiz: viewQuiz, review: viewReview, about: viewAbout };
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
-  VIEWS[b.dataset.tab]();
+  currentTab = b.dataset.tab;
+  VIEWS[currentTab]();
 }));
-if (canSpeak) speechSynthesis.getVoices(); // charge la liste des voix
+if (canSpeak) {
+  voices = speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged = loadVoices;
+}
 updateStats();
 viewLearn();
+// Les enregistrements hakka se chargent après l'affichage (la page ne doit jamais attendre le stockage)
+(async () => {
+  try {
+    const keys = await hkKeys();
+    for (const k of keys) {
+      const r = await hkGet(k);
+      if (r) setLocalUrl(k, new Blob([r.data], { type: r.type }));
+    }
+    if (!keys.length) return;
+    const bySlug = new Map(VOCAB.map(c => [slug(c), c]));
+    document.querySelectorAll(".line.hk[data-k]").forEach(n => {
+      const c = bySlug.get(n.dataset.k);
+      if (c) n.replaceWith(langLine(c, "hk"));
+    });
+  } catch { /* stockage indisponible (navigation privée) */ }
+})();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

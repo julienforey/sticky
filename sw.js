@@ -1,6 +1,6 @@
 // Cache hors ligne : réseau d'abord, cache si pas de réseau.
-const CACHE = "sticky-v1";
-const ASSETS = ["./", "index.html", "style.css", "app.js", "vocab.js", "manifest.json", "icon-180.png", "icon-512.png"];
+const CACHE = "sticky-v2";
+const ASSETS = ["./", "index.html", "style.css", "app.js", "vocab.js", "audio/hk/list.js", "manifest.json", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

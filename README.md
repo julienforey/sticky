@@ -25,6 +25,18 @@ The Hakka forms are a first draft. They are **not checked** by a speaker from Si
 The romanization is simplified and has no tones. The Hakka characters (`hkh`) help you check each form with a native speaker.
 After a correction, change `hk` and add `ok: true` to the entry: the "à vérifier" badge then goes away.
 
+## Sound
+
+- **Mandarin and Indonesian** use the voices of the iPhone. Each language needs its own voice:
+  Réglages › Accessibilité › Contenu énoncé › Voix › Chinois (Chine continentale) / Indonésien.
+  If the voice is missing, the app shows a message. It does not read with a voice of another language.
+  The **Infos** tab shows the voices found, with a picker and a « Tester » button.
+- **Hakka**: no synthetic voice exists. Record a real voice in the app
+  (Apprendre › « 🎙 Enregistrer le hakka »). Recordings stay on the phone.
+  To publish them for all devices: Infos › « Exporter mes enregistrements », put the files in
+  `audio/hk/`, then run `python tools/update_audio_list.py`, commit and push.
+  A file name is the word's slug, for example `salut-bonjour-salut.m4a`.
+
 ## Run locally
 
 ```sh
