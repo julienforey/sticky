@@ -36,6 +36,10 @@ After a correction, change `hk` and add `ok: true` to the entry: the "à vérifi
   To publish them for all devices: Infos › « Exporter mes enregistrements », put the files in
   `audio/hk/`, then run `python tools/update_audio_list.py`, commit and push.
   A file name is the word's slug, for example `salut-bonjour-salut.m4a`.
+- **🤖 AI Hakka voice (approximate)**: `tools/hakka_ai_tts.py` makes WAV files in `audio/hk-ai/`
+  with the Meta MMS `hak` model (CC-BY-NC 4.0, non-commercial). It speaks generic,
+  most likely Taiwanese Sixian Hakka, **not Singkawang Hakka**, from Pha̍k-fa-sṳ text with tones.
+  A real recording always has priority over it. Test set: 5 words.
 
 ## Run locally
 

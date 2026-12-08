@@ -14,6 +14,7 @@ const KEY = "sticky.v1";
 const DAY = 86400000;
 const INTERVALS = [0, 1, 2, 4, 8, 16]; // jours avant la prochaine révision, par boîte (1 à 5)
 const HKA = typeof HK_AUDIO === "object" ? HK_AUDIO : {}; // enregistrements hakka publiés (audio/hk/list.js)
+const HKAI = typeof HK_AI_AUDIO === "object" ? HK_AI_AUDIO : {}; // voix IA approximative (audio/hk-ai/list.js)
 
 // ---------- Sauvegarde (dans le navigateur) ----------
 const DEFAULTS = { boxes: {}, best: 0, cat: "all", qlang: "mix", qdir: "fr2l", voice: {}, rate: 0.8, recMode: false };
@@ -147,9 +148,19 @@ function setLocalUrl(k, blob) {
   if (hkUrls.has(k)) URL.revokeObjectURL(hkUrls.get(k));
   hkUrls.set(k, URL.createObjectURL(blob));
 }
+// Priorité : enregistrement du téléphone > enregistrement publié > voix IA approximative
 const hkUrl = c => hkUrls.get(slug(c)) || (HKA[slug(c)] ? "audio/hk/" + HKA[slug(c)] : null);
+const hkAiUrl = c => HKAI[slug(c)] ? "audio/hk-ai/" + HKAI[slug(c)] : null;
+let aiWarned = false;
 function playHk(c) {
-  const url = hkUrl(c);
+  let url = hkUrl(c);
+  if (!url) {
+    url = hkAiUrl(c);
+    if (url && !aiWarned) {
+      aiWarned = true;
+      toast("🤖 Voix IA approximative : hakka générique, pas de Singkawang. Les tons peuvent être faux. Une vraie voix enregistrée est meilleure.");
+    }
+  }
   if (!url) return;
   if (canSpeak) speechSynthesis.cancel();
   player.src = url;
@@ -227,7 +238,13 @@ function sayBtn(onTap) {
   return el("button", { class: "say", "aria-label": "Écouter", onclick: e => { e.stopPropagation(); onTap(); } }, "🔊");
 }
 function audioBtn(c, l) {
-  if (l === "hk") return hkUrl(c) ? sayBtn(() => playHk(c)) : null;
+  if (l === "hk") {
+    if (hkUrl(c)) return sayBtn(() => playHk(c));
+    if (hkAiUrl(c)) {
+      return el("button", { class: "say ai", "aria-label": "Écouter (voix IA approximative)", onclick: e => { e.stopPropagation(); playHk(c); } }, "🤖");
+    }
+    return null;
+  }
   return canSpeak ? sayBtn(() => speak(l === "zh" ? c.zh : c.ind, LANGS[l].tts)) : null;
 }
 function playWord(c, l) {
@@ -503,7 +520,8 @@ function viewAbout() {
       el("h3", {}, "🎙 Le son du hakka"),
       el("p", {}, "Aucune voix de synthèse n'existe pour le hakka. Une voix d'une autre langue apprendrait une fausse prononciation. Il faut donc enregistrer une vraie voix, par exemple un locuteur de Singkawang."),
       el("p", {}, "Dans Apprendre, touchez « 🎙 Enregistrer le hakka », puis 🎙 à côté de chaque mot."),
-      el("p", {}, `${hkUrls.size} enregistrement(s) sur ce téléphone · ${Object.keys(HKA).length} dans l'app.`),
+      el("p", {}, `${hkUrls.size} enregistrement(s) sur ce téléphone · ${Object.keys(HKA).length} dans l'app · ${Object.keys(HKAI).length} son(s) 🤖 voix IA approximative.`),
+      el("p", {}, "🤖 = voix IA (modèle Meta MMS « hak ») : hakka générique, pas de Singkawang, tons souvent faux. Utile pour dépanner seulement. Un vrai enregistrement la remplace."),
       el("p", {}, "Pour les garder et les entendre sur tous les appareils : exportez-les, puis ajoutez les fichiers au dossier audio/hk sur GitHub."),
       canRecord ? el("button", { class: "secondary", onclick: exportHk }, "📤 Exporter mes enregistrements") : el("p", { class: "warnbox" }, "Ce navigateur ne peut pas enregistrer.")),
     el("article", { class: "card prose" },
