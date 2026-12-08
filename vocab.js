@@ -100,6 +100,7 @@ const VOCAB = [
   { cat: "phr", fr: "Comment tu t'appelles ?", zh: "你叫什么名字？", py: "nǐ jiào shénme míngzi?", hk: "ngi ham tso mak kai miang?", hkh: "你喊做麼個名？", ind: "Siapa nama kamu?" },
   { cat: "phr", fr: "Je m'appelle …", zh: "我叫…", py: "wǒ jiào …", hk: "ngai ham tso …", hkh: "𠊎喊做…", ind: "Nama saya …" },
   { cat: "phr", fr: "Je suis français", zh: "我是法国人", py: "wǒ shì Fǎguó rén", hk: "ngai he Fap kuet ngin", hkh: "𠊎係法國人", ind: "Saya orang Prancis" },
+  { cat: "phr", fr: "Je suis marié avec …", zh: "我跟…结婚了", py: "wǒ gēn … jiéhūn le", hk: "ngai thung … kiet fun", hkh: "𠊎同…結婚", ind: "Saya menikah dengan …" },
   { cat: "phr", fr: "Je travaille à la mine", zh: "我在矿山工作", py: "wǒ zài kuàngshān gōngzuò", hk: "ngai chhai khong san tso sii", hkh: "𠊎在礦山做事", ind: "Saya bekerja di tambang" },
   { cat: "phr", fr: "Parle lentement, s'il te plaît", zh: "请说慢一点", py: "qǐng shuō màn yìdiǎn", hk: "kong man teu", hkh: "講慢兜", ind: "Tolong bicara pelan-pelan" },
   { cat: "phr", fr: "Où sont les toilettes ?", zh: "厕所在哪里？", py: "cèsuǒ zài nǎlǐ?", hk: "chhii so chhai nai vi?", hkh: "廁所在奈位？", ind: "Di mana toilet?" },
